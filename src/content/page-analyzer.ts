@@ -326,6 +326,200 @@ async function prepareScreenshot(): Promise<ScreenshotTarget | null> {
   return null;
 }
 
+// ---------------------------------------------------------------------------
+// WRITE_CODE_TO_EDITOR — paste the AI's solution into the page's code editor.
+// Handles Monaco, CodeMirror 5/6, Ace, plain <textarea>, and contenteditable.
+// ---------------------------------------------------------------------------
+
+function findCodeEditor(): {
+  el: HTMLElement;
+  kind: 'monaco' | 'codemirror' | 'ace' | 'textarea' | 'contenteditable';
+} | null {
+  // Monaco wrapper (VS Code editor): focus the .inputarea, then paste.
+  const monaco = document.querySelector<HTMLElement>('.monaco-editor');
+  if (monaco) {
+    const inputArea = monaco.querySelector<HTMLTextAreaElement>('textarea.inputarea');
+    if (inputArea) return { el: inputArea, kind: 'monaco' };
+  }
+  // CodeMirror 6.
+  const cm6 = document.querySelector<HTMLElement>('.cm-editor .cm-content');
+  if (cm6) return { el: cm6, kind: 'codemirror' };
+  // CodeMirror 5.
+  const cm5 = document.querySelector<HTMLElement>('.CodeMirror');
+  if (cm5) {
+    const ta = cm5.querySelector<HTMLTextAreaElement>('textarea');
+    if (ta) return { el: ta, kind: 'codemirror' };
+  }
+  // Ace editor.
+  const ace = document.querySelector<HTMLElement>('.ace_editor');
+  if (ace) {
+    const ta = ace.querySelector<HTMLTextAreaElement>('.ace_text-input');
+    if (ta) return { el: ta, kind: 'ace' };
+  }
+  // Plain textarea — prefer the one that already contains some user code,
+  // or the largest visible textarea otherwise.
+  const textareas = Array.from(
+    document.querySelectorAll<HTMLTextAreaElement>('textarea'),
+  ).filter((t) => isVisible(t));
+  if (textareas.length > 0) {
+    const best = textareas.sort((a, b) => {
+      const ra = a.getBoundingClientRect();
+      const rb = b.getBoundingClientRect();
+      return rb.width * rb.height - ra.width * ra.height;
+    })[0];
+    return { el: best, kind: 'textarea' };
+  }
+  // Generic contenteditable code area.
+  const ce = document.querySelector<HTMLElement>(
+    '[contenteditable="true"][data-language], .code-editor[contenteditable="true"]',
+  );
+  if (ce) return { el: ce, kind: 'contenteditable' };
+  return null;
+}
+
+const sleepMs = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
+
+/**
+ * Per-character delay schedule — fast on whitespace, slower on letters, with
+ * an occasional micro-pause so the cadence looks human rather than robotic.
+ */
+function typingDelayFor(ch: string, i: number): number {
+  if (ch === '\n') return 30;
+  if (ch === ' ' || ch === '\t') return 4;
+  // Roughly 1 in 25 chars gets a tiny pause to break up the metronome.
+  if (i % 25 === 0) return 18;
+  return 8;
+}
+
+function clearTextarea(ta: HTMLTextAreaElement): void {
+  ta.focus();
+  ta.select();
+  const setter = Object.getOwnPropertyDescriptor(
+    window.HTMLTextAreaElement.prototype,
+    'value',
+  )?.set;
+  setter?.call(ta, '');
+  ta.dispatchEvent(new Event('input', { bubbles: true }));
+}
+
+function appendToTextarea(ta: HTMLTextAreaElement, ch: string): void {
+  const setter = Object.getOwnPropertyDescriptor(
+    window.HTMLTextAreaElement.prototype,
+    'value',
+  )?.set;
+  setter?.call(ta, ta.value + ch);
+  ta.dispatchEvent(
+    new InputEvent('input', { bubbles: true, data: ch, inputType: 'insertText' }),
+  );
+}
+
+/**
+ * Type one character into the focused element. Uses execCommand('insertText')
+ * which is what real keystrokes resolve to internally — Monaco, CodeMirror,
+ * Ace and contenteditable all honor it. Falls back to a beforeinput/input
+ * pair if execCommand is unavailable.
+ */
+function typeOneChar(el: HTMLElement, ch: string): void {
+  let inserted = false;
+  try {
+    inserted = document.execCommand('insertText', false, ch);
+  } catch {
+    inserted = false;
+  }
+  if (inserted) return;
+  el.dispatchEvent(
+    new InputEvent('beforeinput', {
+      bubbles: true,
+      cancelable: true,
+      data: ch,
+      inputType: 'insertText',
+    }),
+  );
+  el.dispatchEvent(
+    new InputEvent('input', {
+      bubbles: true,
+      data: ch,
+      inputType: 'insertText',
+    }),
+  );
+}
+
+/** Select-all + delete for editors that respond to keyboard shortcuts. */
+async function clearViaSelectAll(el: HTMLElement): Promise<void> {
+  el.focus();
+  el.click();
+  await sleepMs(40);
+  try {
+    document.execCommand('selectAll');
+  } catch {
+    /* ignore */
+  }
+  await sleepMs(20);
+  // Two attempts: execCommand('delete') for contenteditable, then a Backspace
+  // key event for editors that intercept the shortcut path.
+  try {
+    document.execCommand('delete');
+  } catch {
+    /* ignore */
+  }
+  await sleepMs(20);
+  el.dispatchEvent(
+    new KeyboardEvent('keydown', {
+      key: 'Backspace',
+      code: 'Backspace',
+      keyCode: 8,
+      which: 8,
+      bubbles: true,
+      cancelable: true,
+    }),
+  );
+  el.dispatchEvent(
+    new KeyboardEvent('keyup', {
+      key: 'Backspace',
+      code: 'Backspace',
+      keyCode: 8,
+      which: 8,
+      bubbles: true,
+      cancelable: true,
+    }),
+  );
+}
+
+async function writeCodeToEditor(code: string): Promise<{ kind: string }> {
+  const found = findCodeEditor();
+  if (!found) throw new Error('No code editor found on this page');
+  const { el, kind } = found;
+
+  el.focus();
+  el.click();
+  await sleepMs(40);
+
+  // Step 1 — clear existing content so we don't append onto a stale buffer.
+  if (kind === 'textarea' || el.tagName === 'TEXTAREA') {
+    clearTextarea(el as HTMLTextAreaElement);
+  } else {
+    await clearViaSelectAll(el);
+  }
+  await sleepMs(40);
+
+  // Step 2 — type each character with a human-ish cadence.
+  for (let i = 0; i < code.length; i++) {
+    const ch = code[i];
+    if (kind === 'textarea' || el.tagName === 'TEXTAREA') {
+      appendToTextarea(el as HTMLTextAreaElement, ch);
+    } else {
+      typeOneChar(el, ch);
+    }
+    await sleepMs(typingDelayFor(ch, i));
+  }
+
+  // Step 3 — final input event so frameworks (React/Angular/Vue) controlling
+  // the editor see a settled value.
+  el.dispatchEvent(new Event('input', { bubbles: true }));
+  el.dispatchEvent(new Event('change', { bubbles: true }));
+  return { kind };
+}
+
 chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
   if (msg?.type === 'EXTRACT_PAGE') {
     try {
@@ -338,6 +532,12 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
   if (msg?.type === 'PREPARE_SCREENSHOT') {
     prepareScreenshot()
       .then((target) => sendResponse({ ok: true, data: target }))
+      .catch((e) => sendResponse({ ok: false, error: (e as Error).message }));
+    return true;
+  }
+  if (msg?.type === 'WRITE_CODE_TO_EDITOR') {
+    writeCodeToEditor((msg as { code: string }).code)
+      .then((data) => sendResponse({ ok: true, data }))
       .catch((e) => sendResponse({ ok: false, error: (e as Error).message }));
     return true;
   }

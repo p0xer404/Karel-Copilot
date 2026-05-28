@@ -1,6 +1,10 @@
 // Generates icon16/48/128 PNGs into public/icons.
 // Pure-Node (no native deps) — uses zlib + a tiny CRC32 to emit valid PNGs.
-// The result is a rounded accent-color square with a centered "K".
+//
+// Design: Nothing-style dot-matrix glyph. Pure black ground, white dots forming
+// a "K" constellation, with a single red registration dot in the corner — the
+// signature signal accent. At larger sizes the dots are visible as discrete
+// circles with negative space between them; at 16px they collapse to pixels.
 
 import { writeFileSync, mkdirSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
@@ -11,12 +15,12 @@ const __dirname = dirname(fileURLToPath(import.meta.url));
 const OUT_DIR = resolve(__dirname, '..', 'public', 'icons');
 mkdirSync(OUT_DIR, { recursive: true });
 
-// Accent color: #5b7bff
-const BG = [0x5b, 0x7b, 0xff];
-const FG = [0xff, 0xff, 0xff];
-const CORNER = 0.22; // fraction of side
+const BG = [0x0a, 0x0a, 0x0b]; // Nothing-black
+const FG = [0xff, 0xff, 0xff]; // white dots
+const SIG = [0xff, 0x3b, 0x30]; // signature red registration dot
+const CORNER = 0.18;
 
-// --- minimal 5x7 bitmap font for letter K ---
+// 5x7 K glyph — each "1" becomes a dot in the matrix.
 const K_5x7 = [
   [1, 0, 0, 0, 1],
   [1, 0, 0, 1, 0],
@@ -27,11 +31,26 @@ const K_5x7 = [
   [1, 0, 0, 0, 1],
 ];
 
+function lerp(a, b, t) {
+  return a + (b - a) * t;
+}
+
+function blend(dst, i, color, alpha) {
+  // Straight alpha composite onto whatever is already at i (assumed opaque).
+  const r = lerp(dst[i], color[0], alpha);
+  const g = lerp(dst[i + 1], color[1], alpha);
+  const b = lerp(dst[i + 2], color[2], alpha);
+  dst[i] = r;
+  dst[i + 1] = g;
+  dst[i + 2] = b;
+  dst[i + 3] = 0xff;
+}
+
 function makePixels(size) {
   const px = new Uint8Array(size * size * 4);
   const r = Math.round(size * CORNER);
 
-  // Background rounded square
+  // Rounded square background.
   for (let y = 0; y < size; y++) {
     for (let x = 0; x < size; x++) {
       const inside = isInsideRoundedSquare(x + 0.5, y + 0.5, size, r);
@@ -47,40 +66,81 @@ function makePixels(size) {
     }
   }
 
-  // Letter K, scaled up to ~58% of canvas, centered
+  // Dot grid covering most of the canvas. Each cell holds a dot whose radius
+  // is a fraction of the cell — so 16px renders nearly-filled pixels and the
+  // bigger sizes show clear circular dots with gaps.
   const charW = 5;
   const charH = 7;
-  const scale = Math.max(1, Math.floor((size * 0.58) / charH));
-  const drawW = charW * scale;
-  const drawH = charH * scale;
-  const ox = Math.floor((size - drawW) / 2);
-  const oy = Math.floor((size - drawH) / 2);
+  // Cell size sized so the whole glyph occupies ~60% of the canvas.
+  const cell = (size * 0.62) / charH;
+  // Dot radius shrinks (proportionally) as the icon grows — gives a true matrix
+  // feel at 48/128 while staying legible at 16.
+  const dotRadius =
+    size <= 20
+      ? cell * 0.52   // ~filled
+      : size <= 64
+      ? cell * 0.34   // visible dots
+      : cell * 0.28;  // very obvious dots
+
+  const glyphW = cell * charW;
+  const glyphH = cell * charH;
+  const ox = (size - glyphW) / 2;
+  const oy = (size - glyphH) / 2;
 
   for (let cy = 0; cy < charH; cy++) {
     for (let cx = 0; cx < charW; cx++) {
       if (!K_5x7[cy][cx]) continue;
-      for (let dy = 0; dy < scale; dy++) {
-        for (let dx = 0; dx < scale; dx++) {
-          const x = ox + cx * scale + dx;
-          const y = oy + cy * scale + dy;
-          if (x < 0 || y < 0 || x >= size || y >= size) continue;
-          const i = (y * size + x) * 4;
-          px[i] = FG[0];
-          px[i + 1] = FG[1];
-          px[i + 2] = FG[2];
-          px[i + 3] = 0xff;
-        }
-      }
+      const dotX = ox + cx * cell + cell / 2;
+      const dotY = oy + cy * cell + cell / 2;
+      drawDot(px, size, dotX, dotY, dotRadius, FG);
     }
   }
+
+  // Single red registration dot — top-right, off the glyph.
+  // Suppressed at 16px (would just be visual noise).
+  if (size >= 32) {
+    const regR = size <= 64 ? size * 0.045 : size * 0.04;
+    const regX = size - size * 0.16;
+    const regY = size * 0.16;
+    drawDot(px, size, regX, regY, regR, SIG);
+  }
+
   return px;
 }
 
+function drawDot(px, size, cx, cy, radius, color) {
+  // Anti-aliased disc. Subpixel coverage by sampling within each pixel.
+  const r2 = radius * radius;
+  const minX = Math.max(0, Math.floor(cx - radius - 1));
+  const maxX = Math.min(size - 1, Math.ceil(cx + radius + 1));
+  const minY = Math.max(0, Math.floor(cy - radius - 1));
+  const maxY = Math.min(size - 1, Math.ceil(cy + radius + 1));
+  for (let y = minY; y <= maxY; y++) {
+    for (let x = minX; x <= maxX; x++) {
+      // 4x4 supersample.
+      let hits = 0;
+      for (let sy = 0; sy < 4; sy++) {
+        for (let sx = 0; sx < 4; sx++) {
+          const px2 = x + (sx + 0.5) / 4;
+          const py2 = y + (sy + 0.5) / 4;
+          const dx = px2 - cx;
+          const dy = py2 - cy;
+          if (dx * dx + dy * dy <= r2) hits++;
+        }
+      }
+      if (hits === 0) continue;
+      const alpha = hits / 16;
+      const i = (y * size + x) * 4;
+      // Only draw onto opaque background; if outside the rounded square skip.
+      if (px[i + 3] === 0) continue;
+      blend(px, i, color, alpha);
+    }
+  }
+}
+
 function isInsideRoundedSquare(x, y, size, r) {
-  const minX = Math.max(0, Math.min(x, size));
-  const minY = Math.max(0, Math.min(y, size));
-  let cx = minX;
-  let cy = minY;
+  let cx = x;
+  let cy = y;
   if (x < r && y < r) {
     cx = r;
     cy = r;
@@ -139,7 +199,6 @@ function encodePng(rgba, size) {
   ihdr[11] = 0;
   ihdr[12] = 0;
 
-  // Build raw scanlines (filter byte 0 per line).
   const stride = size * 4;
   const raw = Buffer.alloc((stride + 1) * size);
   for (let y = 0; y < size; y++) {
@@ -151,7 +210,12 @@ function encodePng(rgba, size) {
   }
   const idat = deflateSync(raw);
 
-  return Buffer.concat([sig, chunk('IHDR', ihdr), chunk('IDAT', idat), chunk('IEND', Buffer.alloc(0))]);
+  return Buffer.concat([
+    sig,
+    chunk('IHDR', ihdr),
+    chunk('IDAT', idat),
+    chunk('IEND', Buffer.alloc(0)),
+  ]);
 }
 
 for (const size of [16, 48, 128]) {

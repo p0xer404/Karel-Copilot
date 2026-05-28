@@ -4,65 +4,396 @@
 
 :root {
   color-scheme: light dark;
+  --dot-color-light: rgba(0, 0, 0, 0.07);
+  --dot-color-dark: rgba(255, 255, 255, 0.055);
+  --grid-line-light: rgba(0, 0, 0, 0.045);
+  --grid-line-dark: rgba(255, 255, 255, 0.04);
 }
 
-html, body, #root {
+html,
+body,
+#root {
   height: 100%;
 }
 
 body {
-  font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+  font-family: 'SF Pro Text', -apple-system, BlinkMacSystemFont, 'Inter',
+    'Segoe UI', Roboto, sans-serif;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  font-feature-settings: 'ss01', 'cv11';
+  background: #fafafa;
+  color: #0a0a0b;
 }
 
-/* Scrollbar — adapts to theme. */
+.dark body {
+  background: #050506;
+  color: #f4f4f5;
+}
+
+/* The substrate — Nothing's signature dot matrix. Sits behind every surface,
+   so the glass layers above feel like they're floating over real hardware. */
+body::before {
+  content: '';
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  z-index: 0;
+  background-image:
+    radial-gradient(circle at 1px 1px, var(--dot-color-light) 1px, transparent 0);
+  background-size: 14px 14px;
+  background-position: 0 0;
+  mask-image: radial-gradient(ellipse at top, black 30%, transparent 75%);
+  -webkit-mask-image: radial-gradient(ellipse at top, black 30%, transparent 75%);
+}
+
+.dark body::before {
+  background-image:
+    radial-gradient(circle at 1px 1px, var(--dot-color-dark) 1px, transparent 0);
+}
+
+#root {
+  position: relative;
+  z-index: 1;
+}
+
+/* Scrollbars — hairlines, no chrome. */
 ::-webkit-scrollbar {
-  width: 8px;
-  height: 8px;
+  width: 6px;
+  height: 6px;
 }
 ::-webkit-scrollbar-track {
   background: transparent;
 }
 ::-webkit-scrollbar-thumb {
-  background: rgba(0, 0, 0, 0.12);
+  background: rgba(0, 0, 0, 0.14);
   border-radius: 999px;
 }
 ::-webkit-scrollbar-thumb:hover {
-  background: rgba(0, 0, 0, 0.2);
+  background: rgba(0, 0, 0, 0.26);
 }
 .dark ::-webkit-scrollbar-thumb {
-  background: rgba(255, 255, 255, 0.08);
+  background: rgba(255, 255, 255, 0.1);
 }
 .dark ::-webkit-scrollbar-thumb:hover {
-  background: rgba(255, 255, 255, 0.18);
+  background: rgba(255, 255, 255, 0.22);
+}
+
+::selection {
+  background: rgba(255, 59, 48, 0.28);
+  color: inherit;
 }
 
 @layer components {
-  .btn {
-    @apply inline-flex items-center justify-center gap-2 rounded-lg px-3 py-2 text-sm font-medium
-           transition-all duration-150 disabled:opacity-50 disabled:cursor-not-allowed
-           focus:outline-none focus:ring-2 focus:ring-accent-500/40;
+  /* ---------- LIQUID GLASS SURFACES ---------- */
+  /* The base glass card — translucent, blurred, hairline ring, inner highlight.
+     This is the Apple part: depth through layered transparency. */
+  .glass {
+    @apply relative rounded-glass border backdrop-blur-xl;
+    background: linear-gradient(
+      180deg,
+      rgba(255, 255, 255, 0.72) 0%,
+      rgba(255, 255, 255, 0.58) 100%
+    );
+    border-color: rgba(0, 0, 0, 0.08);
+    box-shadow:
+      inset 0 1px 0 0 rgba(255, 255, 255, 0.8),
+      inset 0 0 0 1px rgba(255, 255, 255, 0.3),
+      0 6px 22px -14px rgba(0, 0, 0, 0.22);
   }
-  .btn-primary {
-    @apply btn bg-accent-500 hover:bg-accent-400 text-white shadow-lg shadow-accent-500/20;
+  .dark .glass {
+    background: linear-gradient(
+      180deg,
+      rgba(24, 24, 27, 0.62) 0%,
+      rgba(10, 10, 11, 0.5) 100%
+    );
+    border-color: rgba(255, 255, 255, 0.07);
+    box-shadow:
+      inset 0 1px 0 0 rgba(255, 255, 255, 0.07),
+      inset 0 0 0 1px rgba(255, 255, 255, 0.025),
+      0 8px 24px -14px rgba(0, 0, 0, 0.6);
   }
-  .btn-secondary {
-    @apply btn bg-gray-100 hover:bg-gray-200 text-gray-900 border border-gray-200
-           dark:bg-ink-700 dark:hover:bg-ink-600 dark:text-ink-50 dark:border-ink-600/60;
+
+  /* Lighter glass — for embedded surfaces inside a glass card. */
+  .glass-inset {
+    @apply relative rounded-[10px] border;
+    background: rgba(0, 0, 0, 0.025);
+    border-color: rgba(0, 0, 0, 0.06);
   }
-  .btn-ghost {
-    @apply btn bg-transparent text-gray-700 hover:bg-gray-100
-           dark:text-ink-100 dark:hover:bg-ink-700/60;
+  .dark .glass-inset {
+    background: rgba(255, 255, 255, 0.03);
+    border-color: rgba(255, 255, 255, 0.05);
   }
+
+  /* Alias retained for components that still say "card". */
   .card {
-    @apply bg-white border border-gray-200 rounded-xl shadow-sm
-           dark:bg-ink-800/70 dark:border-ink-700/80 dark:backdrop-blur-sm dark:shadow-none;
+    @apply glass;
   }
+
+  /* ---------- BUTTONS ---------- */
+  .btn {
+    @apply relative inline-flex items-center justify-center gap-2 rounded-[10px]
+           px-3 py-2 text-sm font-medium tracking-tight
+           transition-all duration-200 ease-out
+           disabled:opacity-50 disabled:cursor-not-allowed
+           focus:outline-none focus-visible:ring-2 focus-visible:ring-signal-500/50;
+  }
+
+  /* Industrial primary — pure black/white with the signature red glow on hover. */
+  .btn-primary {
+    @apply btn text-white;
+    background: linear-gradient(180deg, #1a1a1d 0%, #0a0a0b 100%);
+    border: 1px solid rgba(255, 255, 255, 0.08);
+    box-shadow:
+      inset 0 1px 0 0 rgba(255, 255, 255, 0.08),
+      0 8px 20px -12px rgba(0, 0, 0, 0.6);
+  }
+  .btn-primary:hover:not(:disabled) {
+    background: linear-gradient(180deg, #2a2a2e 0%, #161618 100%);
+    box-shadow:
+      inset 0 1px 0 0 rgba(255, 255, 255, 0.1),
+      0 8px 24px -10px rgba(255, 59, 48, 0.35);
+  }
+  .dark .btn-primary {
+    background: linear-gradient(180deg, #f4f4f5 0%, #d4d4d8 100%);
+    color: #0a0a0b;
+    border: 1px solid rgba(0, 0, 0, 0.12);
+    box-shadow:
+      inset 0 1px 0 0 rgba(255, 255, 255, 0.5),
+      0 8px 20px -12px rgba(0, 0, 0, 0.6);
+  }
+  .dark .btn-primary:hover:not(:disabled) {
+    background: linear-gradient(180deg, #ffffff 0%, #e4e4e7 100%);
+    box-shadow:
+      inset 0 1px 0 0 rgba(255, 255, 255, 0.7),
+      0 8px 24px -10px rgba(255, 59, 48, 0.4);
+  }
+
+  .btn-secondary {
+    @apply btn;
+    background: rgba(255, 255, 255, 0.55);
+    color: #0a0a0b;
+    border: 1px solid rgba(0, 0, 0, 0.08);
+    backdrop-filter: blur(12px);
+  }
+  .btn-secondary:hover:not(:disabled) {
+    background: rgba(255, 255, 255, 0.85);
+  }
+  .dark .btn-secondary {
+    background: rgba(255, 255, 255, 0.05);
+    color: #f4f4f5;
+    border: 1px solid rgba(255, 255, 255, 0.08);
+  }
+  .dark .btn-secondary:hover:not(:disabled) {
+    background: rgba(255, 255, 255, 0.1);
+  }
+
+  .btn-ghost {
+    @apply btn bg-transparent text-ink-700 hover:bg-black/[0.04]
+           dark:text-ink-200 dark:hover:bg-white/[0.06];
+    border: 1px solid transparent;
+  }
+
+  /* ---------- LABELS / CHIPS ---------- */
+  /* The "dot" voice — uppercase, wide tracking, mono. Nothing's NDot vibe. */
+  .label-dot {
+    @apply font-dot uppercase tracking-dot text-[10px] text-ink-500 dark:text-ink-300;
+  }
+
   .chip {
-    @apply inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-xs font-medium;
+    @apply inline-flex items-center gap-1 rounded-md px-2 py-0.5
+           font-dot uppercase tracking-dot text-[9px];
+    background: rgba(0, 0, 0, 0.05);
+    color: #27272a;
+    border: 1px solid rgba(0, 0, 0, 0.06);
   }
+  .dark .chip {
+    background: rgba(255, 255, 255, 0.04);
+    color: #e4e4e7;
+    border: 1px solid rgba(255, 255, 255, 0.06);
+  }
+  .chip-signal {
+    background: rgba(255, 59, 48, 0.1);
+    color: #e02418;
+    border-color: rgba(255, 59, 48, 0.25);
+  }
+  .dark .chip-signal {
+    background: rgba(255, 59, 48, 0.14);
+    color: #ff5757;
+    border-color: rgba(255, 59, 48, 0.3);
+  }
+
+  /* ---------- INPUT ---------- */
   .input {
-    @apply w-full rounded-lg bg-white border border-gray-300 px-3 py-2 text-sm text-gray-900
-           focus:outline-none focus:ring-2 focus:ring-accent-500/40 focus:border-accent-500
-           dark:bg-ink-900 dark:border-ink-700/80 dark:text-ink-50;
+    @apply w-full rounded-[10px] px-3 py-2 text-sm
+           focus:outline-none focus-visible:ring-2 focus-visible:ring-signal-500/40
+           transition-colors duration-150;
+    background: rgba(255, 255, 255, 0.6);
+    border: 1px solid rgba(0, 0, 0, 0.1);
+    color: #0a0a0b;
   }
+  .dark .input {
+    background: rgba(255, 255, 255, 0.04);
+    border-color: rgba(255, 255, 255, 0.08);
+    color: #f4f4f5;
+  }
+
+  /* ---------- SCANLINE / HAIRLINE ---------- */
+  .hairline {
+    height: 1px;
+    background: linear-gradient(
+      90deg,
+      transparent 0%,
+      rgba(0, 0, 0, 0.1) 50%,
+      transparent 100%
+    );
+  }
+  .dark .hairline {
+    background: linear-gradient(
+      90deg,
+      transparent 0%,
+      rgba(255, 255, 255, 0.08) 50%,
+      transparent 100%
+    );
+  }
+
+  /* Animated scan line for in-progress states. */
+  .scan-bar {
+    position: relative;
+    overflow: hidden;
+  }
+  .scan-bar::after {
+    content: '';
+    position: absolute;
+    inset: 0;
+    background: linear-gradient(
+      90deg,
+      transparent 0%,
+      rgba(255, 59, 48, 0.5) 50%,
+      transparent 100%
+    );
+    animation: scan 2.2s linear infinite;
+  }
+
+  /* ---------- CORNER REGISTRATION MARKS ---------- */
+  /* Camera-viewfinder / blueprint crop marks. Pinned to the four corners of any
+     positioned ancestor. The Nothing "exposed engineering drawing" feeling. */
+  .corner-marks::before,
+  .corner-marks::after,
+  .corner-marks > .cm-tl,
+  .corner-marks > .cm-tr,
+  .corner-marks > .cm-bl,
+  .corner-marks > .cm-br {
+    content: '';
+    position: absolute;
+    width: 10px;
+    height: 10px;
+    pointer-events: none;
+    z-index: 5;
+    opacity: 0.55;
+  }
+  .corner-marks > .cm-tl {
+    top: 6px;
+    left: 6px;
+    border-top: 1px solid currentColor;
+    border-left: 1px solid currentColor;
+  }
+  .corner-marks > .cm-tr {
+    top: 6px;
+    right: 6px;
+    border-top: 1px solid currentColor;
+    border-right: 1px solid currentColor;
+  }
+  .corner-marks > .cm-bl {
+    bottom: 6px;
+    left: 6px;
+    border-bottom: 1px solid currentColor;
+    border-left: 1px solid currentColor;
+  }
+  .corner-marks > .cm-br {
+    bottom: 6px;
+    right: 6px;
+    border-bottom: 1px solid currentColor;
+    border-right: 1px solid currentColor;
+  }
+
+  /* ---------- TICK RAIL ---------- */
+  /* Measurement/ruler ticks down the side rails. Honest, technical, NDot. */
+  .tick-rail {
+    background-image: repeating-linear-gradient(
+      to bottom,
+      currentColor 0,
+      currentColor 1px,
+      transparent 1px,
+      transparent 8px
+    );
+    opacity: 0.18;
+  }
+
+  /* ---------- GLYPH STRIP ---------- */
+  /* Horizontal row of dot cells that light up sequentially while busy.
+     Visual nod to Nothing's Glyph Interface light strip. */
+  .glyph-strip {
+    @apply flex items-center gap-[3px];
+  }
+  .glyph-cell {
+    width: 6px;
+    height: 6px;
+    border-radius: 2px;
+    background: currentColor;
+    opacity: 0.18;
+    transition: opacity 200ms ease;
+  }
+  .glyph-cell.on {
+    opacity: 1;
+    box-shadow: 0 0 6px currentColor;
+  }
+  .glyph-cell.sig {
+    background: #ff3b30;
+    opacity: 1;
+    box-shadow: 0 0 8px rgba(255, 59, 48, 0.8);
+  }
+
+  /* Marching dots while a task is running. */
+  @keyframes glyph-march {
+    0%, 100% { opacity: 0.18; }
+    50% { opacity: 1; }
+  }
+  .glyph-cell.live {
+    animation: glyph-march 1.2s ease-in-out infinite;
+  }
+
+  /* ---------- HARDWARE STAMP ---------- */
+  /* Small legal-text style stamp ("v1.1.0 · KAREL · A//01"). */
+  .stamp {
+    @apply font-dot uppercase tracking-dot text-[9px]
+           text-ink-400 dark:text-ink-500;
+  }
+
+  /* ---------- DOT FIELD ---------- */
+  /* Stronger, surface-local dot grid (used inside specific cards). */
+  .dot-field {
+    background-image:
+      radial-gradient(circle at 1px 1px, currentColor 0.8px, transparent 0);
+    background-size: 10px 10px;
+    opacity: 0.08;
+  }
+
+  /* ---------- SIGNAL BARS ---------- */
+  /* Five-bar progress visualization, cell-phone signal style. */
+  .signal-bars {
+    @apply inline-flex items-end gap-[2px];
+  }
+  .signal-bars > span {
+    width: 2.5px;
+    background: currentColor;
+    opacity: 0.22;
+    border-radius: 1px;
+  }
+  .signal-bars > span:nth-child(1) { height: 3px; }
+  .signal-bars > span:nth-child(2) { height: 5px; }
+  .signal-bars > span:nth-child(3) { height: 7px; }
+  .signal-bars > span:nth-child(4) { height: 9px; }
+  .signal-bars > span:nth-child(5) { height: 11px; }
+  .signal-bars > span.on { opacity: 1; }
 }

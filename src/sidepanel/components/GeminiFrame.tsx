@@ -11,32 +11,45 @@ interface Props {
 }
 
 /**
- * Hosts the AI assistant page inside the side panel via an iframe.
+ * Hosts the AI assistant page inside the side panel via an iframe. The chrome
+ * around the iframe stays liquid-glass; the iframe itself is the content layer.
  */
 export const GeminiFrame = forwardRef<HTMLIFrameElement, Props>(function GeminiFrame(
   { src, t, onLoad, onOpenInTab, onReload, lastError },
   ref,
 ) {
   return (
-    <div className="flex-1 min-h-0 flex flex-col card overflow-hidden">
-      <div className="px-2 py-1 border-b border-gray-200 dark:border-ink-700/60 flex items-center justify-end gap-1 text-[11px] text-gray-500 dark:text-ink-300">
-        {onReload && (
-          <button onClick={onReload} className="btn-ghost px-2 py-0.5" title={t.iframeReload}>
-            ↻
-          </button>
-        )}
-        {onOpenInTab && (
-          <button
-            onClick={onOpenInTab}
-            className="btn-ghost px-2 py-0.5"
-            title={t.iframeOpenInTab}
-          >
-            ⧉
-          </button>
-        )}
+    <div className="flex-1 min-h-0 flex flex-col glass overflow-hidden">
+      <div className="px-2 py-1.5 flex items-center justify-between">
+        <span className="label-dot pl-1">assistant</span>
+        <div className="flex items-center gap-0.5">
+          {onReload && (
+            <button
+              onClick={onReload}
+              className="btn-ghost h-6 w-6 p-0 text-sm"
+              title={t.iframeReload}
+            >
+              ↻
+            </button>
+          )}
+          {onOpenInTab && (
+            <button
+              onClick={onOpenInTab}
+              className="btn-ghost h-6 w-6 p-0 text-sm"
+              title={t.iframeOpenInTab}
+            >
+              ⧉
+            </button>
+          )}
+        </div>
       </div>
+      <div className="hairline mx-2" />
       {lastError && (
-        <div className="px-3 py-2 text-[11px] bg-rose-50 text-rose-700 border-b border-rose-200 dark:bg-rose-500/10 dark:text-rose-300 dark:border-rose-500/30">
+        <div
+          className="px-3 py-2 font-dot uppercase tracking-dot text-[10px]
+                     text-signal-600 dark:text-signal-400
+                     bg-signal-500/[0.06] dark:bg-signal-500/[0.08]"
+        >
           {lastError}
         </div>
       )}

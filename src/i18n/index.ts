@@ -54,6 +54,36 @@ export interface Strings {
   theme: string;
   themeLight: string;
   themeDark: string;
+  autoApplyLabel: string;
+  autoApplyHelp: string;
+  // Hint / training mode
+  hintModeLabel: string;
+  hintModeHelp: string;
+  hintSectionTitle: string;
+  supabaseUrlLabel: string;
+  supabaseKeyLabel: string;
+  supabaseBucketLabel: string;
+  supabaseTableLabel: string;
+  // Overlay status
+  awaitingHint: string;
+  uploadingHint: string;
+  hintUploaded: string;
+  hintSkipped: string;
+  hintNotConfigured: string;
+  // Overlay UI (English only — overlay is page-injected, kept simple)
+  overlayTitle: string;
+  overlayModeGrid: string;
+  overlayModeFree: string;
+  overlayToolPath: string;
+  overlayToolBeeper: string;
+  overlayToolWall: string;
+  overlayToolErase: string;
+  overlayCols: string;
+  overlayRows: string;
+  overlayNote: string;
+  overlayConfirm: string;
+  overlaySkip: string;
+  overlayClear: string;
 }
 
 const CA: Strings = {
@@ -102,6 +132,33 @@ const CA: Strings = {
   theme: 'Aparença',
   themeLight: 'Clar',
   themeDark: 'Fosc',
+  autoApplyLabel: 'Aplica el codi automàticament',
+  autoApplyHelp: 'Quan Gemini acabi, el codi s\'enganxa a l\'editor de la pàgina del problema.',
+  hintModeLabel: 'Mode entrenament (dibuixa el camí)',
+  hintModeHelp: 'Abans de resoldre, et permet marcar el camí, beepers i parets per a entrenar la IA.',
+  hintSectionTitle: 'Backend d\'entrenament (Supabase)',
+  supabaseUrlLabel: 'URL de Supabase',
+  supabaseKeyLabel: 'Clau anon',
+  supabaseBucketLabel: 'Bucket d\'emmagatzematge',
+  supabaseTableLabel: 'Taula',
+  awaitingHint: 'Esperant el camí dibuixat…',
+  uploadingHint: 'Pujant dades d\'entrenament…',
+  hintUploaded: 'Dades d\'entrenament desades.',
+  hintSkipped: 'Mode entrenament cancel·lat.',
+  hintNotConfigured: 'Falta configurar Supabase: omet la pujada.',
+  overlayTitle: 'Marca el camí · beepers · parets',
+  overlayModeGrid: 'Quadrícula',
+  overlayModeFree: 'Lliure',
+  overlayToolPath: 'Camí',
+  overlayToolBeeper: 'Beeper',
+  overlayToolWall: 'Paret',
+  overlayToolErase: 'Esborra',
+  overlayCols: 'Columnes',
+  overlayRows: 'Files',
+  overlayNote: 'Nota (opcional)',
+  overlayConfirm: 'Confirma',
+  overlaySkip: 'Omet',
+  overlayClear: 'Buida',
 };
 
 const ES: Strings = {
@@ -150,6 +207,33 @@ const ES: Strings = {
   theme: 'Apariencia',
   themeLight: 'Claro',
   themeDark: 'Oscuro',
+  autoApplyLabel: 'Aplicar el código automáticamente',
+  autoApplyHelp: 'Cuando Gemini termine, el código se pega en el editor de la página del problema.',
+  hintModeLabel: 'Modo entrenamiento (dibuja el camino)',
+  hintModeHelp: 'Antes de resolver, te permite marcar el camino, beepers y paredes para entrenar la IA.',
+  hintSectionTitle: 'Backend de entrenamiento (Supabase)',
+  supabaseUrlLabel: 'URL de Supabase',
+  supabaseKeyLabel: 'Clave anon',
+  supabaseBucketLabel: 'Bucket de almacenamiento',
+  supabaseTableLabel: 'Tabla',
+  awaitingHint: 'Esperando el camino dibujado…',
+  uploadingHint: 'Subiendo datos de entrenamiento…',
+  hintUploaded: 'Datos de entrenamiento guardados.',
+  hintSkipped: 'Modo entrenamiento cancelado.',
+  hintNotConfigured: 'Falta configurar Supabase: se omite la subida.',
+  overlayTitle: 'Marca el camino · beepers · paredes',
+  overlayModeGrid: 'Cuadrícula',
+  overlayModeFree: 'Libre',
+  overlayToolPath: 'Camino',
+  overlayToolBeeper: 'Beeper',
+  overlayToolWall: 'Pared',
+  overlayToolErase: 'Borrar',
+  overlayCols: 'Columnas',
+  overlayRows: 'Filas',
+  overlayNote: 'Nota (opcional)',
+  overlayConfirm: 'Confirmar',
+  overlaySkip: 'Omitir',
+  overlayClear: 'Vaciar',
 };
 
 const EN: Strings = {
@@ -198,6 +282,33 @@ const EN: Strings = {
   theme: 'Appearance',
   themeLight: 'Light',
   themeDark: 'Dark',
+  autoApplyLabel: 'Auto-apply code',
+  autoApplyHelp: 'When Gemini finishes, paste the generated code into the problem page\'s editor.',
+  hintModeLabel: 'Training mode (draw the path)',
+  hintModeHelp: 'Before solving, let you mark the path, beepers and walls to train the AI.',
+  hintSectionTitle: 'Training backend (Supabase)',
+  supabaseUrlLabel: 'Supabase URL',
+  supabaseKeyLabel: 'Anon key',
+  supabaseBucketLabel: 'Storage bucket',
+  supabaseTableLabel: 'Table',
+  awaitingHint: 'Waiting for drawn path…',
+  uploadingHint: 'Uploading training data…',
+  hintUploaded: 'Training data saved.',
+  hintSkipped: 'Training mode skipped.',
+  hintNotConfigured: 'Supabase not configured: skipping upload.',
+  overlayTitle: 'Mark path · beepers · walls',
+  overlayModeGrid: 'Grid',
+  overlayModeFree: 'Free',
+  overlayToolPath: 'Path',
+  overlayToolBeeper: 'Beeper',
+  overlayToolWall: 'Wall',
+  overlayToolErase: 'Erase',
+  overlayCols: 'Cols',
+  overlayRows: 'Rows',
+  overlayNote: 'Note (optional)',
+  overlayConfirm: 'Confirm',
+  overlaySkip: 'Skip',
+  overlayClear: 'Clear',
 };
 
 const DICT: Record<UiLocale, Strings> = { ca: CA, es: ES, en: EN };

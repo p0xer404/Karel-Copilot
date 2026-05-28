@@ -44,6 +44,12 @@ export default defineManifest({
       all_frames: false,
     },
     {
+      matches: ['<all_urls>'],
+      js: ['src/content/hint-overlay.ts'],
+      run_at: 'document_idle',
+      all_frames: false,
+    },
+    {
       matches: ['https://gemini.google.com/*'],
       js: ['src/content/gemini-automation.ts'],
       run_at: 'document_idle',

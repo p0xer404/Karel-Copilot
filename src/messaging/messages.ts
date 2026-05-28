@@ -3,6 +3,7 @@ import type {
   ExtensionSettings,
   ExtractedPage,
   ExtractedScreenshot,
+  HintData,
   LogEntry,
 } from '@/types';
 
@@ -13,6 +14,7 @@ export type Message =
   | { type: 'ANALYZE_ACTIVE_TAB' }
   | { type: 'CAPTURE_VISIBLE_TAB' }
   | { type: 'AUTO_SOLVE'; prompt?: string }
+  | { type: 'RUN_HINT_SESSION'; extraction: ExtractedPage }
   | { type: 'SEND_TO_GEM'; prompt: string; screenshots: ExtractedScreenshot[] }
   | { type: 'OPEN_GEM' }
   | { type: 'GET_SETTINGS' }
@@ -21,6 +23,11 @@ export type Message =
   // Background -> page-analyzer content script
   | { type: 'EXTRACT_PAGE' }
   | { type: 'PREPARE_SCREENSHOT' }
+  // Background -> hint-overlay content script
+  | { type: 'OPEN_HINT_OVERLAY' }
+  | { type: 'CLOSE_HINT_OVERLAY' }
+  // Hint overlay -> background (when user confirms)
+  | { type: 'HINT_RESULT'; hint: HintData | null }
   // Background -> Gemini automation content script
   | {
       type: 'GEMINI_RUN';
@@ -32,7 +39,14 @@ export type Message =
   // Broadcasts (background -> sidepanel)
   | { type: 'STATUS_UPDATE'; status: AutomationStatus }
   | { type: 'LOG'; entry: LogEntry }
-  | { type: 'EXTRACTION_UPDATE'; extraction: ExtractedPage };
+  | { type: 'EXTRACTION_UPDATE'; extraction: ExtractedPage }
+  // Gemini automation -> sidepanel / background, fired once the assistant's
+  // response has finished streaming and a code block has been extracted.
+  | { type: 'GEMINI_RESPONSE_READY'; code: string }
+  // Sidepanel -> background -> Karel-tab page-analyzer: paste this code into
+  // the page's code editor.
+  | { type: 'WRITE_CODE_TO_KAREL_PAGE'; code: string }
+  | { type: 'WRITE_CODE_TO_EDITOR'; code: string };
 
 export type MessageResponse<T = unknown> =
   | { ok: true; data: T }

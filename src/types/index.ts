@@ -65,13 +65,67 @@ export interface ExtensionSettings {
   theme: UiTheme;
   /** Whether to auto-send the prompt after injection. */
   autoSend: boolean;
+  /** When true, after Gemini finishes generating, the largest code block
+   * from the response is auto-typed into the Karel page's code editor. */
+  autoApply: boolean;
+  /** When true, auto-solve pauses on the page so the user can draw a path /
+   * mark beepers / mark walls. The annotated screenshot + final code are then
+   * uploaded to the hardcoded Supabase project (see src/config.ts) for AI
+   * training. The upload is mandatory when this mode is on. */
+  hintMode: boolean;
 }
 
 export const DEFAULT_SETTINGS: ExtensionSettings = {
   locale: 'ca',
   theme: 'light',
   autoSend: true,
+  autoApply: true,
+  hintMode: false,
 };
+
+/** A user-drawn waypoint / annotation on top of the Karel world. Coordinates
+ * are expressed in normalized [0..1] space relative to the captured rect so
+ * the data is independent of the user's screen size. */
+export interface HintPoint {
+  x: number;
+  y: number;
+}
+
+export type Direction = 'N' | 'E' | 'S' | 'W';
+
+/** Optional Karel starting pose: a single arrow placed by the user that
+ * pins down both Karel's initial cell and the direction he is facing. */
+export interface KarelStart {
+  x: number;
+  y: number;
+  direction: Direction;
+}
+
+/** Annotated hint payload produced by the page overlay. Coordinates are
+ * normalized [0..1] floats relative to the rect; resolution is up to the
+ * consumer (the prompt builder rounds to two decimals). */
+export interface HintData {
+  /** Always 'free' for now — grid mode was removed because the overlay
+   * cannot detect the host page's actual Karel grid. Kept as a literal so
+   * the Supabase column doesn't need a migration. */
+  mode: 'free';
+  /** Where Karel starts + the direction the arrow points. Optional — when
+   * absent, the AI infers initial pose from the screenshot. */
+  karelStart?: KarelStart;
+  /** Ordered waypoints Karel should follow. */
+  path: HintPoint[];
+  /** Positions where Karel should pick a beeper up off the ground. */
+  beepers: HintPoint[];
+  /** Positions where Karel should put a beeper down (from the tray). */
+  putBeepers: HintPoint[];
+  /** Positions where Karel should break a wall. */
+  walls: HintPoint[];
+  /** Optional free-text note from the user. */
+  note?: string;
+  /** Bounding rect of the overlay in CSS pixels, used to scale coords back
+   * to image pixels when uploading. */
+  rect: { x: number; y: number; width: number; height: number };
+}
 
 /** Non-user-tunable constants used internally. */
 export const INTERNAL = {
@@ -98,6 +152,8 @@ export type AutomationStep =
   | 'analyzing'
   | 'capturing'
   | 'ocr'
+  | 'awaiting-hint'
+  | 'uploading-hint'
   | 'opening-gem'
   | 'waiting-gem'
   | 'injecting-prompt'

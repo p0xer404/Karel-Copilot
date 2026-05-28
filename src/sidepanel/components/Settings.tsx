@@ -25,21 +25,45 @@ export function Settings({
     void onChange(patch);
   };
 
+  const segActive =
+    'text-white dark:text-ink-900 bg-ink-900 dark:bg-ink-50 border-transparent shadow-[inset_0_1px_0_rgba(255,255,255,0.1)]';
+  const segIdle =
+    'text-ink-700 dark:text-ink-200 bg-white/55 dark:bg-white/[0.04] border-black/10 dark:border-white/10 hover:bg-white/80 dark:hover:bg-white/[0.08]';
+
   return (
-    <div className="fixed inset-0 z-30 bg-gray-50 dark:bg-ink-950/95 backdrop-blur-md animate-fade-in flex flex-col">
-      <div className="flex items-center justify-between px-4 py-3 border-b border-gray-200 dark:border-ink-700/60">
-        <h2 className="text-sm font-semibold">{t.settingsTitle}</h2>
-        <button onClick={onClose} className="btn-ghost px-2 py-1 text-xs">
+    <div className="fixed inset-0 z-30 flex flex-col bg-white/70 dark:bg-ink-950/80 backdrop-blur-2xl animate-fade-in">
+      {/* Dot-matrix substrate so the drawer reads as part of the same hardware. */}
+      <div
+        aria-hidden
+        className="pointer-events-none absolute inset-0 opacity-60"
+        style={{
+          backgroundImage:
+            'radial-gradient(circle at 1px 1px, currentColor 1px, transparent 0)',
+          backgroundSize: '14px 14px',
+          color: 'rgba(0,0,0,0.06)',
+        }}
+      />
+
+      <div className="relative flex items-center justify-between px-4 py-3">
+        <div className="flex items-center gap-2">
+          <span className="inline-block h-1.5 w-1.5 rounded-full bg-signal-500" />
+          <span className="font-dot uppercase tracking-dot text-[10px] text-ink-700 dark:text-ink-200">
+            {t.settingsTitle}
+          </span>
+        </div>
+        <button
+          onClick={onClose}
+          className="btn-ghost px-2.5 py-1 font-dot uppercase tracking-dot text-[10px]"
+        >
           {t.close}
         </button>
       </div>
+      <div className="relative hairline mx-4" />
 
-      <div className="flex-1 overflow-y-auto p-5 space-y-6">
+      <div className="relative flex-1 overflow-y-auto p-5 space-y-6">
         <section>
-          <label className="block text-xs font-medium uppercase tracking-wider text-gray-500 dark:text-ink-300 mb-2">
-            {t.language}
-          </label>
-          <div className="grid grid-cols-3 gap-2">
+          <label className="label-dot block mb-2.5">{t.language}</label>
+          <div className="grid grid-cols-3 gap-1.5">
             {LOCALES.map((opt) => {
               const active = settings.locale === opt.value;
               return (
@@ -47,11 +71,7 @@ export function Settings({
                   key={opt.value}
                   type="button"
                   onClick={() => apply({ locale: opt.value as UiLocale })}
-                  className={`btn h-10 ${
-                    active
-                      ? 'bg-accent-500 text-white shadow-md shadow-accent-500/30'
-                      : 'bg-white text-gray-900 border border-gray-200 hover:bg-gray-100 dark:bg-ink-800 dark:hover:bg-ink-700 dark:text-ink-100 dark:border-ink-700/60'
-                  }`}
+                  className={`btn h-10 border ${active ? segActive : segIdle}`}
                 >
                   {opt.label}
                 </button>
@@ -61,10 +81,8 @@ export function Settings({
         </section>
 
         <section>
-          <label className="block text-xs font-medium uppercase tracking-wider text-gray-500 dark:text-ink-300 mb-2">
-            {t.theme}
-          </label>
-          <div className="grid grid-cols-2 gap-2">
+          <label className="label-dot block mb-2.5">{t.theme}</label>
+          <div className="grid grid-cols-2 gap-1.5">
             {themes.map((opt) => {
               const active = settings.theme === opt.value;
               return (
@@ -72,11 +90,7 @@ export function Settings({
                   key={opt.value}
                   type="button"
                   onClick={() => apply({ theme: opt.value })}
-                  className={`btn h-10 gap-2 ${
-                    active
-                      ? 'bg-accent-500 text-white shadow-md shadow-accent-500/30'
-                      : 'bg-white text-gray-900 border border-gray-200 hover:bg-gray-100 dark:bg-ink-800 dark:hover:bg-ink-700 dark:text-ink-100 dark:border-ink-700/60'
-                  }`}
+                  className={`btn h-10 gap-2 border ${active ? segActive : segIdle}`}
                 >
                   <span className="text-base">{opt.icon}</span>
                   {opt.label}
@@ -86,35 +100,109 @@ export function Settings({
           </div>
         </section>
 
-        <section className="card p-3 flex items-center justify-between gap-3">
+        <section className="glass p-3.5 flex items-center justify-between gap-3">
           <div className="flex flex-col gap-1 min-w-0">
             <div className="flex items-center gap-2 flex-wrap">
-              <span className="text-sm">{t.autoSendLabel}</span>
-              <span className="chip bg-accent-500/15 text-accent-600 dark:text-accent-400 border border-accent-500/30">
-                {t.recommended}
+              <span className="text-[13px] font-medium text-ink-900 dark:text-ink-50">
+                {t.autoSendLabel}
               </span>
+              <span className="chip chip-signal">{t.recommended}</span>
             </div>
-            <span className="text-[11px] text-gray-500 dark:text-ink-400">
-              {t.defaultLabel}
-            </span>
+            <span className="label-dot">{t.defaultLabel}</span>
           </div>
           <button
             type="button"
             role="switch"
             aria-checked={settings.autoSend}
             onClick={() => apply({ autoSend: !settings.autoSend })}
-            className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors duration-200 focus:outline-none focus:ring-2 focus:ring-accent-500/40 ${
-              settings.autoSend ? 'bg-accent-500' : 'bg-gray-300 dark:bg-ink-700'
-            }`}
+            className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full
+                        transition-colors duration-200 focus:outline-none
+                        focus-visible:ring-2 focus-visible:ring-signal-500/40
+                        border ${
+                          settings.autoSend
+                            ? 'bg-ink-900 dark:bg-ink-50 border-transparent shadow-[0_0_0_2px_rgba(255,59,48,0.18)]'
+                            : 'bg-white/60 dark:bg-white/[0.05] border-black/10 dark:border-white/10'
+                        }`}
           >
             <span
               aria-hidden
-              className={`inline-block h-5 w-5 rounded-full bg-white shadow-md transition-transform duration-200 ${
-                settings.autoSend ? 'translate-x-[22px]' : 'translate-x-0.5'
+              className={`inline-block h-4 w-4 rounded-full transition-transform duration-200 ${
+                settings.autoSend
+                  ? 'translate-x-[24px] bg-signal-500 shadow-[0_0_8px_rgba(255,59,48,0.6)]'
+                  : 'translate-x-[3px] bg-ink-400 dark:bg-ink-400'
               }`}
             />
           </button>
         </section>
+
+        <section className="glass p-3.5 flex items-center justify-between gap-3">
+          <div className="flex flex-col gap-1 min-w-0">
+            <span className="text-[13px] font-medium text-ink-900 dark:text-ink-50">
+              {t.autoApplyLabel}
+            </span>
+            <span className="label-dot text-ink-500 dark:text-ink-400 leading-snug">
+              {t.autoApplyHelp}
+            </span>
+          </div>
+          <button
+            type="button"
+            role="switch"
+            aria-checked={settings.autoApply}
+            onClick={() => apply({ autoApply: !settings.autoApply })}
+            className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full
+                        transition-colors duration-200 focus:outline-none
+                        focus-visible:ring-2 focus-visible:ring-signal-500/40
+                        border ${
+                          settings.autoApply
+                            ? 'bg-ink-900 dark:bg-ink-50 border-transparent shadow-[0_0_0_2px_rgba(255,59,48,0.18)]'
+                            : 'bg-white/60 dark:bg-white/[0.05] border-black/10 dark:border-white/10'
+                        }`}
+          >
+            <span
+              aria-hidden
+              className={`inline-block h-4 w-4 rounded-full transition-transform duration-200 ${
+                settings.autoApply
+                  ? 'translate-x-[24px] bg-signal-500 shadow-[0_0_8px_rgba(255,59,48,0.6)]'
+                  : 'translate-x-[3px] bg-ink-400 dark:bg-ink-400'
+              }`}
+            />
+          </button>
+        </section>
+
+        <section className="glass p-3.5 flex items-center justify-between gap-3">
+          <div className="flex flex-col gap-1 min-w-0">
+            <span className="text-[13px] font-medium text-ink-900 dark:text-ink-50">
+              {t.hintModeLabel}
+            </span>
+            <span className="label-dot text-ink-500 dark:text-ink-400 leading-snug">
+              {t.hintModeHelp}
+            </span>
+          </div>
+          <button
+            type="button"
+            role="switch"
+            aria-checked={settings.hintMode}
+            onClick={() => apply({ hintMode: !settings.hintMode })}
+            className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full
+                        transition-colors duration-200 focus:outline-none
+                        focus-visible:ring-2 focus-visible:ring-signal-500/40
+                        border ${
+                          settings.hintMode
+                            ? 'bg-ink-900 dark:bg-ink-50 border-transparent shadow-[0_0_0_2px_rgba(255,59,48,0.18)]'
+                            : 'bg-white/60 dark:bg-white/[0.05] border-black/10 dark:border-white/10'
+                        }`}
+          >
+            <span
+              aria-hidden
+              className={`inline-block h-4 w-4 rounded-full transition-transform duration-200 ${
+                settings.hintMode
+                  ? 'translate-x-[24px] bg-signal-500 shadow-[0_0_8px_rgba(255,59,48,0.6)]'
+                  : 'translate-x-[3px] bg-ink-400 dark:bg-ink-400'
+              }`}
+            />
+          </button>
+        </section>
+
       </div>
     </div>
   );

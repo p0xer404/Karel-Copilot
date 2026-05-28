@@ -1,11 +1,19 @@
-import { useCallback, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { GEM_URL } from '@/config';
 import { sendMessage } from '@/messaging/messages';
 import { buildPrompt } from '@/prompt/prompt-builder';
 import { ocrScreenshots } from '@/ocr/ocr-service';
-import { INTERNAL, type ExtractedPage, type ExtractedScreenshot, type OcrResult } from '@/types';
+import {
+  INTERNAL,
+  type ExtractedPage,
+  type ExtractedScreenshot,
+  type HintData,
+  type OcrResult,
+} from '@/types';
+import { DotMark } from './components/DotMark';
 import { ExtractionSummary } from './components/ExtractionSummary';
 import { GeminiFrame } from './components/GeminiFrame';
+import { GlyphStrip } from './components/GlyphStrip';
 import { LogsPanel } from './components/LogsPanel';
 import { PromptPreview } from './components/PromptPreview';
 import { ScreenshotPreview } from './components/ScreenshotPreview';
@@ -47,7 +55,11 @@ export default function App() {
       : status;
 
   const buildFullPrompt = useCallback(
-    async (ext: ExtractedPage, _shots: ExtractedScreenshot[]): Promise<string> => {
+    async (
+      ext: ExtractedPage,
+      _shots: ExtractedScreenshot[],
+      hint?: HintData | null,
+    ): Promise<string> => {
       // OCR is intentionally off — Tesseract's CDN load is blocked by MV3 CSP
       // and OCR adds little on top of structured page text. Kept import path
       // so prompt-builder type stays the same.
@@ -55,6 +67,7 @@ export default function App() {
       return buildPrompt({
         extraction: ext,
         ocr: null,
+        hint: hint ?? null,
         maxChars: INTERNAL.maxPromptChars,
       });
     },
@@ -137,12 +150,50 @@ export default function App() {
     setExtraction(extRes.data);
     let shots: ExtractedScreenshot[] = [...extRes.data.screenshots];
 
-    setStatus({ step: 'capturing', message: t.capturing, progress: 0.2 });
-    const capRes = await sendMessage<ExtractedScreenshot>({ type: 'CAPTURE_VISIBLE_TAB' });
-    if (capRes?.ok) shots = mergeShots(shots, [capRes.data]);
-    setScreenshots(shots);
+    // Training mode: pause for the user to draw the path / mark beepers /
+    // mark walls on the live Karel world, then ship that to Supabase. The
+    // captured screenshot from this step is reused as the auto-solve shot,
+    // and the annotations are also injected into the prompt so Gemini knows
+    // what the colored marks mean.
+    let hintForPrompt: HintData | null = null;
+    if (settings.hintMode) {
+      setStatus({ step: 'awaiting-hint', message: t.awaitingHint, progress: 0.15 });
+      type HintResult = {
+        hint: HintData | null;
+        screenshot: ExtractedScreenshot | null;
+        upload:
+          | { status: 'uploaded'; sessionId: string; screenshotUrl: string }
+          | { status: 'failed'; reason: string }
+          | { status: 'skipped' };
+      };
+      const hintRes = await sendMessage<HintResult>({
+        type: 'RUN_HINT_SESSION',
+        extraction: extRes.data,
+      });
+      if (hintRes?.ok && hintRes.data.screenshot) {
+        shots = mergeShots(shots, [hintRes.data.screenshot]);
+        setScreenshots(shots);
+      }
+      if (hintRes?.ok) {
+        hintForPrompt = hintRes.data.hint;
+        const u = hintRes.data.upload;
+        if (u.status === 'uploaded') log('success', t.hintUploaded);
+        else if (u.status === 'failed') log('error', `Supabase: ${u.reason}`);
+        else if (u.status === 'skipped' && !hintRes.data.hint)
+          log('info', t.hintSkipped);
+      } else if (hintRes && !hintRes.ok) {
+        log('error', `Hint session failed: ${hintRes.error}`);
+      }
+    }
 
-    const prompt = await buildFullPrompt(extRes.data, shots);
+    if (shots.length === 0 || !settings.hintMode) {
+      setStatus({ step: 'capturing', message: t.capturing, progress: 0.3 });
+      const capRes = await sendMessage<ExtractedScreenshot>({ type: 'CAPTURE_VISIBLE_TAB' });
+      if (capRes?.ok) shots = mergeShots(shots, [capRes.data]);
+      setScreenshots(shots);
+    }
+
+    const prompt = await buildFullPrompt(extRes.data, shots, hintForPrompt);
     setPreviewPrompt(prompt);
 
     await runInFrame(prompt, shots);
@@ -153,32 +204,102 @@ export default function App() {
     setExtraction,
     setScreenshots,
     setStatus,
+    settings.hintMode,
     t.analyzing,
     t.autoSolveStarted,
+    t.awaitingHint,
     t.capturing,
+    t.hintSkipped,
+    t.hintUploaded,
   ]);
 
   const onOpenGemInTab = useCallback(() => {
     void sendMessage({ type: 'OPEN_GEM' });
   }, []);
 
+  // Listen for "Gemini response finished + code extracted" events from the
+  // automation content script. When auto-apply is on, route the code to the
+  // Karel tab so it lands in the page's editor automatically.
+  useEffect(() => {
+    const apply = async (code: string) => {
+      if (!settings.autoApply) return;
+      log('info', `Applying ${code.length} chars to Karel editor…`);
+      const res = await sendMessage<{ kind: string }>({
+        type: 'WRITE_CODE_TO_KAREL_PAGE',
+        code,
+      });
+      if (res?.ok) {
+        log('success', `Code pasted into editor (${(res.data as { kind?: string } | undefined)?.kind ?? 'editor'}).`);
+      } else {
+        log('error', `Auto-apply failed: ${res?.error ?? 'no response'}`);
+      }
+    };
+    const onPostMessage = (e: MessageEvent) => {
+      const m = e.data as { kind?: string; type?: string; code?: string };
+      if (m?.kind === 'karel-copilot-event' && m.type === 'GEMINI_RESPONSE_READY' && m.code) {
+        void apply(m.code);
+      }
+    };
+    const onRuntimeMessage = (msg: unknown) => {
+      const m = msg as { type?: string; code?: string };
+      if (m?.type === 'GEMINI_RESPONSE_READY' && m.code) {
+        void apply(m.code);
+      }
+    };
+    window.addEventListener('message', onPostMessage);
+    chrome.runtime.onMessage.addListener(onRuntimeMessage);
+    return () => {
+      window.removeEventListener('message', onPostMessage);
+      chrome.runtime.onMessage.removeListener(onRuntimeMessage);
+    };
+  }, [log, settings.autoApply]);
+
+  const glyphState: 'idle' | 'running' | 'done' | 'error' = isError
+    ? 'error'
+    : busy
+    ? 'running'
+    : status.step === 'done'
+    ? 'done'
+    : 'idle';
+
   return (
-    <div className="h-full flex flex-col bg-gray-50 dark:bg-ink-950">
-      <header className="px-3 py-2.5 border-b border-gray-200 dark:border-ink-800/80 bg-white/70 dark:bg-ink-900/40 backdrop-blur flex items-center justify-between">
-        <div className="flex items-center gap-2.5">
-          <div className="relative h-7 w-7 rounded-lg bg-gradient-to-br from-accent-400 to-accent-600 flex items-center justify-center text-white text-[13px] font-bold shadow-lg shadow-accent-500/30">
-            K
+    <div className="relative corner-marks h-full flex flex-col text-ink-900 dark:text-ink-50">
+      <span className="cm-tl" />
+      <span className="cm-tr" />
+      <span className="cm-bl" />
+      <span className="cm-br" />
+
+      {/* Tick rails on the outer edges — measurement marks like an engineering
+          drawing. Pure decoration, but they sell the hardware metaphor. */}
+      <div
+        aria-hidden
+        className="tick-rail pointer-events-none absolute left-[3px] top-12 bottom-12 w-[2px] text-ink-900 dark:text-ink-100"
+      />
+      <div
+        aria-hidden
+        className="tick-rail pointer-events-none absolute right-[3px] top-12 bottom-12 w-[2px] text-ink-900 dark:text-ink-100"
+      />
+
+      <header className="relative px-4 py-3 flex items-center justify-between">
+        <div className="flex items-center gap-3">
+          <div className="relative">
+            <DotMark size={34} />
           </div>
           <div className="leading-tight">
-            <div className="text-sm font-semibold tracking-tight">Karel Copilot</div>
-            <div className="text-[10px] text-gray-500 dark:text-ink-400">{t.appSubtitle}</div>
+            <div className="flex items-center gap-2">
+              <span className="font-dot uppercase tracking-dot text-[12px] font-medium text-ink-900 dark:text-ink-50">
+                Karel
+              </span>
+              <span className="stamp">/ Copilot</span>
+            </div>
+            <div className="label-dot mt-0.5">{t.appSubtitle}</div>
           </div>
         </div>
         <div className="flex items-center gap-1">
           <button
             onClick={() => setShowDetails((v) => !v)}
-            className={`btn-ghost px-2 py-1 text-[11px] ${
-              showDetails ? 'text-accent-600 dark:text-accent-400' : ''
+            className={`btn-ghost px-2.5 py-1 font-dot uppercase tracking-dot text-[10px] ${
+              showDetails ? 'text-signal-500 dark:text-signal-400' : ''
             }`}
             title={t.details}
           >
@@ -186,32 +307,78 @@ export default function App() {
           </button>
           <button
             onClick={() => setShowSettings(true)}
-            className="btn-ghost px-2 py-1 text-sm"
+            className="btn-ghost h-8 w-8 p-0 text-base"
             title={t.settings}
             aria-label={t.settings}
           >
             ⚙
           </button>
         </div>
+        <div className="absolute inset-x-4 bottom-0 hairline" />
       </header>
 
-      <main className="flex-1 min-h-0 px-3 pt-3 pb-3 flex flex-col gap-3">
+      <main className="flex-1 min-h-0 px-3 pt-3 pb-2 flex flex-col gap-3">
         <button
           onClick={onAutoSolve}
           disabled={busy}
-          className="relative w-full h-12 rounded-xl font-medium text-white
-                     bg-gradient-to-br from-accent-500 to-accent-600
-                     hover:from-accent-400 hover:to-accent-500
-                     shadow-lg shadow-accent-500/25
-                     transition-all duration-200
-                     disabled:opacity-60 disabled:cursor-not-allowed
-                     focus:outline-none focus:ring-2 focus:ring-accent-400/50"
+          className={`btn-primary relative w-full h-14 px-4 overflow-hidden
+                      ${busy ? 'scan-bar' : ''}`}
         >
-          <span className="flex items-center justify-center gap-2">
-            <span className="text-base">✨</span>
-            <span>{t.autoSolve}</span>
+          {/* Local dot field across the button face. */}
+          <span
+            aria-hidden
+            className="absolute inset-0 dot-field text-white dark:text-ink-900"
+          />
+          {/* Inner corner marks on the button itself — hardware feel. */}
+          <span
+            aria-hidden
+            className="pointer-events-none absolute top-1.5 left-1.5 h-1.5 w-1.5 border-t border-l border-current opacity-30"
+          />
+          <span
+            aria-hidden
+            className="pointer-events-none absolute top-1.5 right-1.5 h-1.5 w-1.5 border-t border-r border-current opacity-30"
+          />
+          <span
+            aria-hidden
+            className="pointer-events-none absolute bottom-1.5 left-1.5 h-1.5 w-1.5 border-b border-l border-current opacity-30"
+          />
+          <span
+            aria-hidden
+            className="pointer-events-none absolute bottom-1.5 right-1.5 h-1.5 w-1.5 border-b border-r border-current opacity-30"
+          />
+          <span className="relative flex items-center justify-center gap-3">
+            <span
+              aria-hidden
+              className={`inline-block h-1.5 w-1.5 rounded-full bg-signal-500 shadow-[0_0_10px_rgba(255,59,48,0.9)] ${
+                busy ? 'animate-pulse-dot' : ''
+              }`}
+            />
+            <span className="font-dot uppercase tracking-dot text-[11px]">
+              {t.autoSolve}
+            </span>
+            <span className="font-dot uppercase tracking-dot text-[9px] opacity-60">
+              ▸ run
+            </span>
           </span>
         </button>
+
+        {/* Glyph strip — Nothing's light strip reference. Shown whenever
+            something has happened, including idle-after-done. */}
+        <div className="px-1 flex items-center justify-between gap-3">
+          <GlyphStrip cells={14} progress={status.progress} state={glyphState} />
+          <span className="stamp shrink-0">
+            {glyphState === 'running'
+              ? 'PROC'
+              : glyphState === 'error'
+              ? 'FAIL'
+              : glyphState === 'done'
+              ? 'OK'
+              : 'STBY'}
+            <span className="ml-1 text-ink-300 dark:text-ink-600">
+              · {String(Math.round(status.progress * 100)).padStart(3, '0')}
+            </span>
+          </span>
+        </div>
 
         {(busy || isError) && <StatusBar status={displayStatus} />}
 
@@ -224,8 +391,8 @@ export default function App() {
               onRemove={(i) => setScreenshots((prev) => prev.filter((_, j) => j !== i))}
             />
             {ocr && ocr.text && (
-              <div className="card p-3 text-[11px] text-gray-700 dark:text-ink-200">
-                <div className="text-xs uppercase tracking-wider text-gray-500 dark:text-ink-300 mb-1">
+              <div className="glass p-3 text-[11px] text-ink-700 dark:text-ink-200">
+                <div className="label-dot mb-1.5">
                   OCR · {ocr.durationMs}ms
                 </div>
                 <pre className="font-mono whitespace-pre-wrap break-words max-h-32 overflow-y-auto">
@@ -248,6 +415,20 @@ export default function App() {
           onOpenInTab={onOpenGemInTab}
           lastError={lastError}
         />
+
+        {/* Hardware stamp — version, build ID, status. The "engraved on the
+            case" detail that ties everything together. */}
+        <div className="px-1 flex items-center justify-between text-ink-400 dark:text-ink-500">
+          <span className="stamp">v1.1.0 · A//01</span>
+          <span className="stamp flex items-center gap-1.5">
+            <span
+              className={`inline-block h-1 w-1 rounded-full ${
+                isError ? 'bg-signal-500' : 'bg-current'
+              }`}
+            />
+            KAREL · BUILD-{glyphState.slice(0, 4).toUpperCase()}
+          </span>
+        </div>
       </main>
 
       {showSettings && (

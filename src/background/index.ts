@@ -11,7 +11,9 @@ import type {
   AutomationStatus,
   ExtractedPage,
   ExtractedScreenshot,
+  HintData,
 } from '@/types';
+import { uploadHintSession } from '@/automation/supabase-upload';
 import { GEM_URL } from '@/config';
 import { INTERNAL } from '@/types';
 import { onMessage } from '@/messaging/messages';
@@ -70,15 +72,18 @@ async function getActiveContentTab(): Promise<chrome.tabs.Tab> {
 /**
  * Pull the content-script file list out of the live manifest. crxjs hashes the
  * filenames at build time, so we read them at runtime instead of hardcoding.
- * matchPredicate selects which content_script entry we want (page-analyzer vs.
- * gemini-automation).
+ * Both `matches` and `js` filenames are exposed; we select an entry by
+ * supplying a predicate over its file list (more specific than matches alone
+ * since several entries can share `<all_urls>`).
  */
-function getContentScriptFiles(matchPredicate: (matches: string[]) => boolean): string[] {
+function getContentScriptFiles(
+  predicate: (cs: { matches: string[]; js: string[] }) => boolean,
+): string[] {
   const m = chrome.runtime.getManifest();
   const entries = (m.content_scripts ?? []) as chrome.runtime.ManifestV3['content_scripts'];
   for (const cs of entries ?? []) {
     if (!cs.js || !cs.matches) continue;
-    if (matchPredicate(cs.matches)) return cs.js;
+    if (predicate({ matches: cs.matches, js: cs.js })) return cs.js;
   }
   return [];
 }
@@ -151,12 +156,15 @@ async function sendToContentWithRetry<T = unknown>(
 }
 
 function pageAnalyzerFiles(): string[] {
-  // All entries that match every URL — i.e. the page-analyzer, not the Gemini-only one.
-  return getContentScriptFiles((m) => m.includes('<all_urls>'));
+  return getContentScriptFiles((cs) => cs.js.some((f) => /page-analyzer/.test(f)));
+}
+
+function hintOverlayFiles(): string[] {
+  return getContentScriptFiles((cs) => cs.js.some((f) => /hint-overlay/.test(f)));
 }
 
 function geminiAutomationFiles(): string[] {
-  return getContentScriptFiles((m) => m.some((u) => /gemini\.google\.com/.test(u)));
+  return getContentScriptFiles((cs) => cs.matches.some((u) => /gemini\.google\.com/.test(u)));
 }
 
 /**
@@ -181,6 +189,22 @@ async function captureKarelWorld(tab: chrome.tabs.Tab) {
   return captureVisibleTabPng(tab.windowId);
 }
 
+/** Last tab we successfully analyzed — used by WRITE_CODE_TO_KAREL_PAGE so we
+ * can route Gemini's answer back to the right page even after the user has
+ * switched tabs. Persisted across service-worker restarts via chrome.storage
+ * .local because the SW unloads aggressively between events. */
+const LAST_KAREL_TAB_KEY = 'karel-copilot.lastKarelTabId';
+
+async function setLastKarelTabId(id: number | null): Promise<void> {
+  await chrome.storage.local.set({ [LAST_KAREL_TAB_KEY]: id });
+}
+
+async function getLastKarelTabId(): Promise<number | null> {
+  const out = await chrome.storage.local.get(LAST_KAREL_TAB_KEY);
+  const v = out?.[LAST_KAREL_TAB_KEY];
+  return typeof v === 'number' ? v : null;
+}
+
 async function extractActiveTab(): Promise<{ extraction: ExtractedPage; tab: chrome.tabs.Tab }> {
   const tab = await getActiveContentTab();
   const res = await sendToContentWithRetry<ExtractedPage>(
@@ -190,6 +214,7 @@ async function extractActiveTab(): Promise<{ extraction: ExtractedPage; tab: chr
   );
   if (!res.ok) throw new Error(res.error);
   await setLastExtraction(res.data);
+  if (tab.id !== undefined) await setLastKarelTabId(tab.id);
   chrome.runtime
     .sendMessage({ type: 'EXTRACTION_UPDATE', extraction: res.data })
     .catch(() => undefined);
@@ -263,6 +288,90 @@ async function waitForGeminiReady(tabId: number): Promise<void> {
   );
 }
 
+// --- Hint session (training-mode handshake) --------------------------------
+
+interface HintSessionResult {
+  hint: HintData | null;
+  screenshot: ExtractedScreenshot | null;
+  upload:
+    | { status: 'uploaded'; sessionId: string; screenshotUrl: string }
+    | { status: 'failed'; reason: string }
+    | { status: 'skipped' };
+}
+
+async function runHintSession(extraction: ExtractedPage): Promise<HintSessionResult> {
+  const settings = await getSettings();
+  if (!settings.hintMode) {
+    return { hint: null, screenshot: null, upload: { status: 'skipped' } };
+  }
+  const tab = await getActiveContentTab();
+  if (tab.id === undefined) throw new Error('No active tab id');
+
+  // Make sure the Karel canvas is visible before showing the overlay.
+  await sendToContentWithRetry<CropRect | null>(
+    tab.id,
+    { type: 'PREPARE_SCREENSHOT' },
+    pageAnalyzerFiles(),
+  );
+
+  broadcastStatus({
+    step: 'awaiting-hint',
+    message: 'Waiting for drawn path…',
+    progress: 0.18,
+  });
+  const hres = await sendToContentWithRetry<HintData | null>(
+    tab.id,
+    { type: 'OPEN_HINT_OVERLAY' },
+    hintOverlayFiles(),
+  );
+  const hint = hres.ok ? hres.data : null;
+  if (!hint) {
+    return { hint: null, screenshot: null, upload: { status: 'skipped' } };
+  }
+
+  // On Confirm the overlay drops its toolbar / scrim / legend but keeps the
+  // drawn annotations on screen. Wait a paint frame, capture (so the
+  // screenshot includes the path / beepers / walls), then tell the overlay
+  // to tear the rest down.
+  await sleep(80);
+  const shot = await captureKarelWorld(tab);
+  await chrome.tabs
+    .sendMessage(tab.id, { type: 'CLOSE_HINT_OVERLAY' })
+    .catch(() => undefined);
+
+  broadcastStatus({
+    step: 'uploading-hint',
+    message: 'Uploading training data…',
+    progress: 0.28,
+  });
+  const upload = await uploadHintSession({
+    screenshotDataUrl: shot.dataUrl,
+    code: extraction.code,
+    hint,
+    pageUrl: extraction.url,
+    platform: extraction.detectedPlatform,
+    questionExcerpt: extraction.question.slice(0, 2000),
+  });
+
+  let uploadStatus: HintSessionResult['upload'];
+  if (upload.ok) {
+    log.success('background', 'Hint uploaded to Supabase', { sessionId: upload.sessionId });
+    uploadStatus = {
+      status: 'uploaded',
+      sessionId: upload.sessionId,
+      screenshotUrl: upload.screenshotUrl,
+    };
+  } else {
+    const reason =
+      upload.reason === 'exception'
+        ? upload.error
+        : `${upload.reason} (HTTP ${upload.status}) ${upload.body?.slice(0, 200) ?? ''}`.trim();
+    log.error('background', 'Supabase upload failed', upload);
+    uploadStatus = { status: 'failed', reason };
+  }
+  return { hint, screenshot: shot, upload: uploadStatus };
+}
+
 // --- Full auto-solve workflow ----------------------------------------------
 
 async function autoSolve(
@@ -279,15 +388,74 @@ async function autoSolve(
       const { extraction, tab } = await extractActiveTab();
       log.info('background', 'Page extracted', extraction.diagnostics);
 
+      // Hint / training mode: pause and let the user mark up the Karel world
+      // *before* we capture the screenshot, so the captured image is clean.
+      let hint: HintData | null = null;
+      if (settings.hintMode && tab.id !== undefined) {
+        broadcastStatus({
+          step: 'awaiting-hint',
+          message: 'Waiting for drawn path…',
+          progress: 0.2,
+        });
+        // Make sure the Karel canvas is visible before showing the overlay.
+        await sendToContentWithRetry<CropRect | null>(
+          tab.id,
+          { type: 'PREPARE_SCREENSHOT' },
+          pageAnalyzerFiles(),
+        );
+        const hres = await sendToContentWithRetry<HintData | null>(
+          tab.id,
+          { type: 'OPEN_HINT_OVERLAY' },
+          hintOverlayFiles(),
+        );
+        hint = hres.ok ? hres.data : null;
+        if (!hint) {
+          log.info('background', 'Hint mode skipped by user');
+        } else {
+          // Annotations stay on screen after Confirm; give the page a frame
+          // to drop the toolbar / scrim so they don't end up in the shot.
+          await sleep(80);
+        }
+      }
+
       broadcastStatus({ step: 'capturing', message: 'Capturing Karel world…', progress: 0.3 });
       const shot = await captureKarelWorld(tab);
+      if (settings.hintMode && hint && tab.id !== undefined) {
+        await chrome.tabs
+          .sendMessage(tab.id, { type: 'CLOSE_HINT_OVERLAY' })
+          .catch(() => undefined);
+      }
       screenshots = [...extraction.screenshots, shot];
+
+      if (settings.hintMode && hint) {
+        broadcastStatus({
+          step: 'uploading-hint',
+          message: 'Uploading training data…',
+          progress: 0.4,
+        });
+        const upload = await uploadHintSession({
+          screenshotDataUrl: shot.dataUrl,
+          code: extraction.code,
+          hint,
+          pageUrl: extraction.url,
+          platform: extraction.detectedPlatform,
+          questionExcerpt: extraction.question.slice(0, 2000),
+        });
+        if (upload.ok) {
+          log.success('background', 'Hint uploaded to Supabase', {
+            sessionId: upload.sessionId,
+          });
+        } else {
+          log.error('background', 'Supabase upload failed', upload);
+        }
+      }
 
       if (!prompt) {
         const { buildPrompt } = await import('@/prompt/prompt-builder');
         prompt = buildPrompt({
           extraction,
           ocr: null,
+          hint,
           maxChars: INTERNAL.maxPromptChars,
         });
       }
@@ -385,6 +553,28 @@ onMessage((msg, _sender, sendResponse) => {
     case 'AUTO_SOLVE':
       autoSolve(msg.prompt)
         .then(() => sendResponse({ ok: true, data: null }))
+        .catch((e) => sendResponse({ ok: false, error: (e as Error).message }));
+      return true;
+
+    case 'RUN_HINT_SESSION':
+      runHintSession(msg.extraction)
+        .then((data) => sendResponse({ ok: true, data }))
+        .catch((e) => sendResponse({ ok: false, error: (e as Error).message }));
+      return true;
+
+    case 'WRITE_CODE_TO_KAREL_PAGE':
+      (async () => {
+        const tabId = await getLastKarelTabId();
+        if (tabId === null) {
+          throw new Error('No remembered Karel tab — run Auto Solve first.');
+        }
+        return sendToContentWithRetry<{ kind: string }>(
+          tabId,
+          { type: 'WRITE_CODE_TO_EDITOR', code: msg.code },
+          pageAnalyzerFiles(),
+        );
+      })()
+        .then((res) => sendResponse(res))
         .catch((e) => sendResponse({ ok: false, error: (e as Error).message }));
       return true;
 

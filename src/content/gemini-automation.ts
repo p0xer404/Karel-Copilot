@@ -408,6 +408,251 @@ interface RunPayload {
   autoSend: boolean;
 }
 
+// ---------------------------------------------------------------------------
+// Response watcher — once `autoSend` has fired, wait for Gemini to stop
+// streaming and grab the largest code block from the final assistant turn.
+// ---------------------------------------------------------------------------
+
+const RESPONSE_CONTAINER_SELECTORS = [
+  'model-response',
+  'message-content',
+  '[data-test-id*="response"]',
+  '[data-test-id*="turn"]',
+  '[data-test-id*="conversation"]',
+  '.response-container',
+  '.model-response-text',
+  '.conversation-turn',
+  '.markdown',
+];
+
+/**
+ * Selectors for code blocks inside a Gemini response. Tried in order from
+ * most specific to most generic.
+ */
+const CODE_BLOCK_SELECTORS = [
+  'code-block code',
+  'code-block .code',
+  '[data-test-id*="code"] code',
+  '.code-block code',
+  '.code-block',
+  'pre code',
+  'pre',
+  'code',
+];
+
+/**
+ * The send button reverts from "stop" → "send" once the model has stopped
+ * streaming. We use that transition as the completion signal. Returns true
+ * if a transition was observed, false on timeout.
+ */
+async function waitForResponseComplete(timeoutMs = 180000): Promise<boolean> {
+  // Step 1 — confirm streaming has actually started. The button briefly stays
+  // in "send" mode right after a click; if we sample too early we'd think
+  // it's already done.
+  const streamingStartedAt = Date.now();
+  await waitFor(
+    () => {
+      // Streaming = no clickable send button (it's now a stop button).
+      return findSend() ? null : true;
+    },
+    { timeoutMs: 6000, intervalMs: 150, label: 'streaming started' },
+  ).catch(() => undefined);
+  // If we never saw "stop" mode, response may already be done — that's OK.
+  emit('debug', `Stream start detected after ${Date.now() - streamingStartedAt}ms`);
+
+  // Step 2 — wait for stop → send transition. Require the send button to be
+  // present + clickable for ~700ms continuously so we don't pick up a brief
+  // flicker between turns.
+  let stableSince = 0;
+  try {
+    await waitFor(
+      () => {
+        const btn = findSend();
+        if (!btn) {
+          stableSince = 0;
+          return null;
+        }
+        if (stableSince === 0) stableSince = Date.now();
+        return Date.now() - stableSince > 700 ? true : null;
+      },
+      { timeoutMs, intervalMs: 200, label: 'stream finished' },
+    );
+    return true;
+  } catch {
+    emit('warn', 'Stream completion not detected before timeout.');
+    return false;
+  }
+}
+
+function getLastResponseEl(): HTMLElement | null {
+  for (const sel of RESPONSE_CONTAINER_SELECTORS) {
+    const list = document.querySelectorAll<HTMLElement>(sel);
+    if (list.length > 0) return list[list.length - 1];
+  }
+  return null;
+}
+
+function pickLongestText(els: HTMLElement[]): string {
+  let best = '';
+  for (const el of els) {
+    // Strip the "Copy code" / language-label decorations Gemini stamps on
+    // top of code blocks before measuring — they live in sibling spans.
+    const t = el.innerText || el.textContent || '';
+    if (t.length > best.length) best = t;
+  }
+  return best.trim();
+}
+
+/**
+ * Heuristic: pull a Karel-looking program out of free-form prose. Scans for
+ * the first `function <name> (...)` declaration, then captures up to the
+ * matching outermost `}`. Survives the case where the Gem renders code
+ * inline as plain text (no <code>, no ``` fence).
+ */
+function extractKarelByPattern(text: string): string | null {
+  // Require the full signature `function name(args) {` so we don't grab
+  // prose like "the function main does X".
+  const startMatch = text.search(/\bfunction\s+\w+\s*\([^)]*\)\s*\{/);
+  if (startMatch < 0) return null;
+  let depth = 0;
+  let lastClose = -1;
+  let started = false;
+  for (let i = startMatch; i < text.length; i++) {
+    const ch = text[i];
+    if (ch === '{') {
+      depth++;
+      started = true;
+    } else if (ch === '}') {
+      depth--;
+      if (started && depth === 0) lastClose = i;
+      if (depth < 0) break;
+    }
+  }
+  if (lastClose < 0) return null;
+  const candidate = text.slice(startMatch, lastClose + 1).trim();
+  return candidate.length >= 20 ? candidate : null;
+}
+
+/** Pull the largest code block out of the most recent assistant turn.
+ *  Tries structured selectors first, then markdown ``` fences, then a
+ *  free-form `function …() { … }` pattern match on the response text. */
+function extractCodeFromResponse(): string | null {
+  const containers: HTMLElement[] = [];
+  const last = getLastResponseEl();
+  if (last) containers.push(last);
+  containers.push(document.body);
+
+  for (const container of containers) {
+    // 1. Structured DOM code blocks.
+    for (const sel of CODE_BLOCK_SELECTORS) {
+      const list = Array.from(container.querySelectorAll<HTMLElement>(sel));
+      if (list.length === 0) continue;
+      const best = pickLongestText(list);
+      // Filter out tiny inline `code` references like `move()` (< 40 chars).
+      if (best.length >= 40) return best;
+    }
+    // 2. Markdown fences in plain text.
+    const text = container.innerText || '';
+    const matches = [...text.matchAll(/```[\w-]*\s*\n([\s\S]*?)```/g)];
+    if (matches.length > 0) {
+      let bestFence = '';
+      for (const m of matches) {
+        if (m[1].length > bestFence.length) bestFence = m[1];
+      }
+      bestFence = bestFence.trim();
+      if (bestFence.length >= 20) return bestFence;
+    }
+    // 3. Free-form pattern match — Gem sometimes inlines code without any
+    // markdown decoration whatsoever.
+    const byPattern = extractKarelByPattern(text);
+    if (byPattern) return byPattern;
+  }
+
+  // Diagnostics so the next failure tells us what was on the page.
+  const last2 = getLastResponseEl();
+  const codeCount = last2?.querySelectorAll('code, pre, code-block').length ?? 0;
+  const preview = (last2?.innerText ?? '').slice(0, 200);
+  emit(
+    'warn',
+    `extractCode: 0 usable blocks (code/pre/code-block tags=${codeCount}). preview="${preview.replace(/\s+/g, ' ')}"`,
+  );
+  return null;
+}
+
+function broadcastResponseReady(code: string): void {
+  emit('success', `Response complete (${code.length} chars of code extracted).`);
+  // Send through chrome.runtime so the side panel / background hear it.
+  try {
+    chrome.runtime
+      .sendMessage({ type: 'GEMINI_RESPONSE_READY', code })
+      .catch(() => undefined);
+  } catch {
+    /* runtime closed */
+  }
+  // Also post to the parent window when we're embedded in the side panel
+  // iframe — that's the only channel the side panel has.
+  try {
+    window.parent?.postMessage(
+      { kind: 'karel-copilot-event', type: 'GEMINI_RESPONSE_READY', code },
+      '*',
+    );
+  } catch {
+    /* postMessage may throw on cross-origin */
+  }
+}
+
+/**
+ * If the extracted code arrived as one long line (Gem inlining without any
+ * formatting), split it across lines and indent. Karel statements end with
+ * `;`, blocks open with `{` and close with `}`.
+ */
+function prettifyKarel(code: string): string {
+  if (code.includes('\n')) return code;
+  const out: string[] = [];
+  let depth = 0;
+  let line = '';
+  const indent = () => '\t'.repeat(Math.max(0, depth));
+  for (let i = 0; i < code.length; i++) {
+    const ch = code[i];
+    if (ch === '{') {
+      line += ch;
+      out.push(indent() + line.trim());
+      line = '';
+      depth++;
+    } else if (ch === '}') {
+      if (line.trim()) {
+        out.push(indent() + line.trim());
+        line = '';
+      }
+      depth = Math.max(0, depth - 1);
+      out.push(indent() + '}');
+    } else if (ch === ';') {
+      line += ch;
+      out.push(indent() + line.trim());
+      line = '';
+    } else {
+      line += ch;
+    }
+  }
+  if (line.trim()) out.push(indent() + line.trim());
+  return out.join('\n');
+}
+
+async function watchForResponseAndApply(): Promise<void> {
+  const ok = await waitForResponseComplete();
+  if (!ok) return;
+  // Wait a final beat so any post-stream DOM rewrites (citations, "copy"
+  // buttons, etc.) settle before we read.
+  await sleep(400);
+  let code = extractCodeFromResponse();
+  if (!code) {
+    emit('warn', 'Response complete but no code block found.');
+    return;
+  }
+  code = prettifyKarel(code);
+  broadcastResponseReady(code);
+}
+
 async function run(payload: RunPayload): Promise<{ sent: boolean }> {
   emit('info', `GEMINI_RUN received (prompt ${payload.prompt.length} chars, ${payload.screenshots.length} image(s), autoSend=${payload.autoSend})`);
   await waitForSelector(INPUT_SELECTORS, { timeoutMs: 30000 });
@@ -449,6 +694,13 @@ async function run(payload: RunPayload): Promise<{ sent: boolean }> {
   await sleep(200);
   await withRetry(() => clickSend(), { tries: 3, label: 'click send' });
   emit('success', 'Send clicked.');
+
+  // Fire-and-forget: watch for the response to complete in the background.
+  // We don't await so the original GEMINI_RUN promise still resolves quickly
+  // (the side panel updates its UI to "Sent" without blocking on response).
+  void watchForResponseAndApply().catch((e) =>
+    emit('warn', `response watcher failed: ${(e as Error).message}`),
+  );
   return { sent: true };
 }
 
